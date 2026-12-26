@@ -52,35 +52,26 @@ jobs:
       - name: Guard isiOSAppOnVision for Xcode < 26 SDK
         run: |
           python3 - <<'PY'
-          import glob, pathlib, subprocess
+          import glob, pathlib, re, subprocess
           sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-version"], text=True).strip()
           major = int(sdk.split(".")[0])
           print(f"iOS SDK version: {sdk} (major={major})")
           if major >= 26:
               print("SDK >= 26, no patch needed")
           else:
+              repl = '([[NSProcessInfo processInfo] respondsToSelector:NSSelectorFromString(@"isiOSAppOnVision")] ? ((BOOL (*)(id, SEL))objc_msgSend)([NSProcessInfo processInfo], NSSelectorFromString(@"isiOSAppOnVision")) : NO)'
               hits = glob.glob("/Users/runner/.pub-cache/hosted/pub.dev/device_info_plus-*/ios/**/FPPDeviceInfoPlusPlugin.m", recursive=True)
               for h in hits:
                   p = pathlib.Path(h)
                   s = p.read_text(encoding="utf-8")
                   if "isiOSAppOnVision" in s:
-                      old = "isiOSAppOnVision"
-                      # Guard direct property/selector call safely without breaking compilation
-                      import re
                       if "#import <objc/message.h>" not in s:
                           s = "#import <objc/message.h>\n" + s
-                      s_new, n = re.subn(
-                          r"\[\s*\w+\s+isiOSAppOnVision\s*\]",
-                          "([[NSProcessInfo processInfo] respondsToSelector:NSSelectorFromString(@"isiOSAppOnVision")] ? ((BOOL (*)(id, SEL))objc_msgSend)([NSProcessInfo processInfo], NSSelectorFromString(@"isiOSAppOnVision")) : NO)",
-                          s,
-                      )
-                      s_new, n2 = re.subn(
-                          r"\b[A-Za-z_][A-Za-z0-9_]*\.isiOSAppOnVision\b",
-                          "([[NSProcessInfo processInfo] respondsToSelector:NSSelectorFromString(@"isiOSAppOnVision")] ? ((BOOL (*)(id, SEL))objc_msgSend)([NSProcessInfo processInfo], NSSelectorFromString(@"isiOSAppOnVision")) : NO)",
-                          s_new,
-                      )
+                      s_new, n1 = re.subn(r"\[\s*\[\s*NSProcessInfo\s+processInfo\s*\]\s+isiOSAppOnVision\s*\]", repl, s)
+                      s_new, n2 = re.subn(r"\[\s*\w+\s+isiOSAppOnVision\s*\]", repl, s_new)
+                      s_new, n3 = re.subn(r"\b[A-Za-z_][A-Za-z0-9_]*\.isiOSAppOnVision\b", repl, s_new)
                       p.write_text(s_new, encoding="utf-8")
-                      print(f"Patched {p} (bracket={n}, dot={n2})")
+                      print(f"Patched {p} (n1={n1}, n2={n2}, n3={n3})")
                       for i, line in enumerate(s_new.splitlines(), 1):
                           if "isiOSAppOnVision" in line:
                               print(f"  L{i}: {line}")
