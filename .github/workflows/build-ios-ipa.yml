@@ -1,0 +1,77 @@
+name: Build Ferret iOS IPA (unsigned)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/build-ios-ipa.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Checkout with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup Flutter stable
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Show toolchain versions
+        run: |
+          flutter --version
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Check CocoaPods & workspace dependencies
+        run: |
+          flutter config --no-analytics
+          flutter config --enable-swift-package-manager || true
+          flutter pub get
+          if [ -f apps/ferret/ios/Podfile ]; then
+            echo "Podfile detected -> running pod install"
+            cd apps/ferret/ios && pod install
+          fi
+
+      - name: Build Ferret iOS (release, unsigned)
+        working-directory: apps/ferret
+        run: |
+          flutter build ios --release --no-codesign
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP_PATH="apps/ferret/build/ios/iphoneos/Runner.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "::error::Runner.app not found at $APP_PATH"
+            find apps/ferret/build -maxdepth 4 || true
+            exit 1
+          fi
+          rm -rf out_ipa
+          mkdir -p out_ipa/Payload
+          cp -R "$APP_PATH" out_ipa/Payload/Runner.app
+          echo "=== Bundle contents ==="
+          ls -la out_ipa/Payload/Runner.app
+          if [ -d out_ipa/Payload/Runner.app/PlugIns ]; then
+            echo "=== PlugIns ==="
+            ls -la out_ipa/Payload/Runner.app/PlugIns
+          fi
+          cd out_ipa
+          zip -r -y Ferret-0.7.0-unsigned.ipa Payload
+          ls -lh Ferret-0.7.0-unsigned.ipa
+          shasum -a 256 Ferret-0.7.0-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ferret-IPA
+          path: out_ipa/Ferret-0.7.0-unsigned.ipa
+          if-no-files-found: error
